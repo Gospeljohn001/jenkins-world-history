@@ -14,12 +14,14 @@ npm start
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
-For development with Vite middleware:
+For development:
 
 ```bash
 npm install
 npm run dev
 ```
+
+Room state is stored in Postgres when `DATABASE_URL` is set, and in local PGlite otherwise. Clients sync with short HTTP polling so the game works on hosts that serve Next.js routes rather than a custom WebSocket process.
 
 ## How a class runs
 
@@ -38,5 +40,3 @@ npm test
 npm run build
 npm run test:e2e
 ```
-
-The production server listens on `PORT` (default `3000`) and does not set `X-Frame-Options: DENY` or `frame-ancestors 'none'`, so the game can be embedded in a classroom page.

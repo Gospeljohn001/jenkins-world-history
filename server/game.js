@@ -180,6 +180,7 @@ export function addPlayer(game, { name, role, bot = false }) {
     correct: 0,
     answered: 0,
     connected: true,
+    lastSeen: Date.now(),
     downed: false,
     bot,
     lastResult: null,
@@ -195,6 +196,7 @@ export function reconnectPlayer(game, playerId, token) {
   const player = game.players.find((p) => p.id === playerId && p.token === token);
   if (!player) throw new Error("Could not restore that player.");
   player.connected = true;
+  player.lastSeen = Date.now();
   return player;
 }
 
@@ -228,6 +230,7 @@ export function startGame(game) {
   }
   scaleBoss(game);
   armTimer(game);
+  scheduleBots(game);
   game.lastEvent = { type: "start", at: Date.now() };
 }
 
@@ -337,6 +340,7 @@ export function nextQuestion(game) {
   }
   game.boss.lastAction = "idle";
   armTimer(game);
+  scheduleBots(game);
   game.lastEvent = { type: "question", index: game.questionIndex, at: Date.now() };
 }
 
@@ -405,6 +409,45 @@ export function botAnswer(game, player) {
   const correct = Math.random() < skill;
   const choice = correct ? q.answer : (q.answer + 1 + Math.floor(Math.random() * 3)) % 4;
   submitAnswer(game, player.id, choice);
+}
+
+export function scheduleBots(game) {
+  game.botDue = {};
+  if (game.phase !== "question") return;
+  for (const player of game.players.filter((p) => p.bot)) {
+    game.botDue[player.id] = Date.now() + 1200 + Math.floor(Math.random() * 5000);
+  }
+}
+
+export function tickGame(game, now = Date.now()) {
+  let changed = false;
+  for (const player of game.players) {
+    if (player.bot) continue;
+    if (player.lastSeen && now - player.lastSeen > 20000 && player.connected) {
+      player.connected = false;
+      changed = true;
+    }
+  }
+  if (game.phase !== "question") return changed;
+  for (const player of game.players.filter((p) => p.bot)) {
+    const due = game.botDue?.[player.id];
+    if (due && now >= due && game.answers[player.id] === undefined) {
+      botAnswer(game, player);
+      changed = true;
+    }
+  }
+  if (game.timerEnabled && game.roundEndsAt && now >= game.roundEndsAt) {
+    resolveRound(game);
+    changed = true;
+  }
+  return changed;
+}
+
+export function touchPlayer(game, playerId) {
+  const player = game.players.find((p) => p.id === playerId);
+  if (!player) return;
+  player.connected = true;
+  player.lastSeen = Date.now();
 }
 
 export function setQuestions(game, list) {
@@ -486,15 +529,16 @@ export function publicState(game, viewer = { role: "host" }) {
       viewer.role === "host"
         ? game.questions.map((item) => ({ ...item }))
         : undefined,
-    question: q
-      ? {
-          id: q.id,
-          topic: q.topic,
-          prompt: q.prompt,
-          choices: q.choices,
-          ...(reveal ? { answer: q.answer, explanation: q.explanation } : {}),
-        }
-      : null,
+    question:
+      q && game.phase !== "lobby"
+        ? {
+            id: q.id,
+            topic: q.topic,
+            prompt: q.prompt,
+            choices: q.choices,
+            ...(reveal ? { answer: q.answer, explanation: q.explanation } : {}),
+          }
+        : null,
     players: game.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -528,6 +572,7 @@ export function publicState(game, viewer = { role: "host" }) {
           healsGiven: you.healsGiven,
           downed: you.downed,
           answered: game.answers[you.id] !== undefined,
+          choice: game.answers[you.id],
           lastResult: you.lastResult,
           canHeal:
             (you.role === "medic" || you.streak >= 3) &&

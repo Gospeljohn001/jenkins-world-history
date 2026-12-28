@@ -65,6 +65,22 @@ describe("lobby and start", () => {
     assert.equal(view.question.answer, undefined);
     assert.equal(view.question.explanation, undefined);
   });
+
+  it("hides the first question from students while the room is still in the lobby", () => {
+    const game = lobbyWith(["A"]);
+    const view = publicState(game, { role: "student", playerId: game.players[0].id });
+    assert.equal(view.phase, "lobby");
+    assert.equal(view.question, null);
+  });
+
+  it("returns a student's locked choice so the phone can highlight it", () => {
+    const game = lobbyWith(["A"]);
+    startGame(game);
+    submitAnswer(game, game.players[0].id, 2);
+    const view = publicState(game, { role: "student", playerId: game.players[0].id });
+    assert.equal(view.you.answered, true);
+    assert.equal(view.you.choice, 2);
+  });
 });
 
 describe("combat", () => {

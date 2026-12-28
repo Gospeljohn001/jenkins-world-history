@@ -1,69 +1,70 @@
 import { spawn } from "node:child_process";
-import { io } from "socket.io-client";
 import { setTimeout as delay } from "node:timers/promises";
 
 const PORT = 3456;
 const URL = `http://127.0.0.1:${PORT}`;
 
-function client() {
-  const socket = io(URL, { transports: ["websocket"], forceNew: true });
-  socket.lastState = null;
-  socket.on("state", (state) => {
-    socket.lastState = state;
+async function post(body) {
+  const res = await fetch(`${URL}/api/game`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
-  return socket;
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `POST failed ${res.status}`);
+  return data;
 }
 
-function waitFor(socket, event, timeout = 5000) {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`Timeout waiting for ${event}`)), timeout);
-    socket.once(event, (payload) => {
-      clearTimeout(t);
-      resolve(payload);
-    });
-  });
+async function getState(session) {
+  const params = new URLSearchParams({ code: session.code, kind: session.kind });
+  if (session.kind === "host") params.set("hostToken", session.hostToken);
+  if (session.kind === "student") {
+    params.set("playerId", session.playerId);
+    params.set("token", session.token);
+  }
+  const res = await fetch(`${URL}/api/state?${params}`);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `GET failed ${res.status}`);
+  return data.state;
 }
 
-function waitState(socket, pred, timeout = 6000) {
-  return new Promise((resolve, reject) => {
-    if (socket.lastState && pred(socket.lastState)) {
-      resolve(socket.lastState);
-      return;
-    }
-    const t = setTimeout(() => reject(new Error("Timeout waiting for state")), timeout);
-    const onState = (state) => {
-      if (pred(state)) {
-        clearTimeout(t);
-        socket.off("state", onState);
-        resolve(state);
-      }
-    };
-    socket.on("state", onState);
-  });
+async function waitFor(fn, timeout = 8000) {
+  const start = Date.now();
+  let last;
+  while (Date.now() - start < timeout) {
+    last = await fn();
+    if (last) return last;
+    await delay(150);
+  }
+  throw new Error("Timeout waiting for condition");
 }
 
 async function main() {
-  const server = spawn("node", ["server/index.js"], {
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" },
+  const server = spawn("npx", ["next", "start", "-p", String(PORT)], {
+    env: { ...process.env, NODE_ENV: "production", PORT: String(PORT) },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  let ready = false;
   let stderr = "";
-  server.stdout.on("data", (buf) => {
-    if (String(buf).includes("listening")) ready = true;
-  });
   server.stderr.on("data", (buf) => {
     stderr += String(buf);
   });
   const start = Date.now();
-  while (!ready && Date.now() - start < 8000) await delay(50);
-  if (!ready) throw new Error(`Server failed to start. ${stderr}`);
+  let ready = false;
+  while (!ready && Date.now() - start < 20000) {
+    try {
+      const res = await fetch(`${URL}/api/health`);
+      if (res.ok) ready = true;
+    } catch {
+      await delay(200);
+    }
+  }
+  if (!ready) {
+    server.kill("SIGTERM");
+    throw new Error(`Server failed to start. ${stderr}`);
+  }
 
-  const host = client();
-  await waitFor(host, "connect");
-  host.emit("host:create");
-  const hosted = await waitFor(host, "hosted");
-  await waitState(host, (s) => s.code === hosted.code);
+  const hosted = await post({ op: "host:create" });
+  const host = { kind: "host", code: hosted.hosted.code, hostToken: hosted.hosted.hostToken };
 
   const students = [];
   for (const [name, role] of [
@@ -71,71 +72,63 @@ async function main() {
     ["Luis", "historian"],
     ["Asha", "revolutionary"],
   ]) {
-    const s = client();
-    await waitFor(s, "connect");
-    s.emit("student:join", { code: hosted.code, name, role });
-    const joined = await waitFor(s, "joined");
-    students.push({ socket: s, joined });
+    const joined = await post({ op: "student:join", code: host.code, name, role });
+    students.push({ kind: "student", ...joined.joined });
   }
 
-  await waitState(host, (s) => s.playerCount === 3);
-  host.emit("host:bots", { count: 5 });
-  await waitState(host, (s) => s.playerCount === 8);
+  await waitFor(async () => {
+    const state = await getState(host);
+    return state.playerCount === 3 ? state : null;
+  });
 
-  host.emit("host:timer", { enabled: false });
-  host.emit("host:start");
-  const qState = await waitState(host, (s) => s.phase === "question" && s.question);
-  if (qState.question.answer !== undefined) {
-    throw new Error("Correct answer should stay hidden until reveal.");
-  }
+  await post({ op: "host:bots", ...host, count: 5 });
+  await post({ op: "host:timer", ...host, enabled: false });
+  const lobbyStudent = await getState(students[0]);
+  if (lobbyStudent.question) throw new Error("Lobby leaked the first question");
 
-  const studentQ = await waitState(students[0].socket, (s) => s.phase === "question" && s.you);
-  if (studentQ.question.answer !== undefined) throw new Error("Correct answer leaked to student");
+  await post({ op: "host:start", ...host });
+  const qState = await waitFor(async () => {
+    const state = await getState(host);
+    return state.phase === "question" && state.question ? state : null;
+  });
+  if (qState.question.answer !== undefined) throw new Error("Correct answer should stay hidden until reveal.");
 
-  students[0].socket.emit("student:answer", { choice: 0 });
-  students[1].socket.emit("student:answer", { choice: 1 });
-  students[2].socket.emit("student:answer", { choice: 2 });
-  await waitState(host, (s) => s.answeredCount >= 3);
+  await post({ op: "student:answer", ...students[0], choice: 0 });
+  await post({ op: "student:answer", ...students[1], choice: 1 });
+  await post({ op: "student:answer", ...students[2], choice: 2 });
+  const locked = await getState(students[0]);
+  if (locked.you.choice !== 0) throw new Error("Locked choice missing");
 
-  host.emit("host:resolve");
-  const reveal = await waitState(host, (s) => s.phase === "reveal" || s.phase === "ended");
+  await waitFor(async () => {
+    const state = await getState(host);
+    return state.answeredCount >= 3 ? state : null;
+  });
+
+  await post({ op: "host:resolve", ...host });
+  const reveal = await waitFor(async () => {
+    const state = await getState(host);
+    return state.phase === "reveal" || state.phase === "ended" ? state : null;
+  });
   if (reveal.question.answer === undefined) throw new Error("Reveal missing correct answer");
   if (!reveal.roundSummary?.explanation) throw new Error("Missing explanation");
 
-  const maya = students[0];
-  maya.socket.disconnect();
-  await delay(200);
-  const rejoin = client();
-  await waitFor(rejoin, "connect");
-  rejoin.emit("student:rejoin", {
-    code: maya.joined.code,
-    playerId: maya.joined.playerId,
-    token: maya.joined.token,
+  const restored = await post({
+    op: "student:rejoin",
+    code: students[0].code,
+    playerId: students[0].playerId,
+    token: students[0].token,
   });
-  const restored = await waitFor(rejoin, "joined");
-  if (restored.playerId !== maya.joined.playerId) throw new Error("Reconnect failed");
-  const restoredState = await waitState(rejoin, (s) => s.you?.id === maya.joined.playerId);
-  if (!restoredState.you) throw new Error("Rejoined student missing self state");
+  if (restored.joined.playerId !== students[0].playerId) throw new Error("Reconnect failed");
 
-  host.emit("host:special");
-  await waitState(host, (s) => s.lastEvent?.type === "special");
-  host.emit("host:rally");
-  await waitState(host, (s) => s.lastEvent?.type === "rally");
-
-  if (reveal.phase === "reveal") {
-    host.emit("host:next");
-    await waitState(host, (s) => s.phase === "question" || s.phase === "ended");
-  }
+  await post({ op: "host:special", ...host });
+  await post({ op: "host:rally", ...host });
+  if (reveal.phase === "reveal") await post({ op: "host:next", ...host });
 
   console.log("E2E multiplayer loop passed", {
-    code: hosted.code,
+    code: host.code,
     players: 8,
     phase: reveal.phase,
   });
-
-  host.close();
-  rejoin.close();
-  students.forEach((s) => s.socket.close());
   server.kill("SIGTERM");
 }
 

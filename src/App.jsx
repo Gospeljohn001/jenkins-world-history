@@ -1,8 +1,10 @@
+"use client";
+
 import { useEffect, useMemo, useRef, useState } from "react";
-import { io } from "socket.io-client";
 import QRCode from "qrcode";
 import Boss from "./Boss.jsx";
 import HpBar from "./HpBar.jsx";
+import { fetchState, postGame } from "./api.js";
 import { isMuted, setMuted, sfx } from "./audio.js";
 
 const ROLES = [
@@ -15,6 +17,7 @@ const ROLES = [
 const SESSION_KEY = "iron-leviathan-session";
 
 function loadSession() {
+  if (typeof window === "undefined") return null;
   try {
     return JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
   } catch {
@@ -32,6 +35,7 @@ function clearSession() {
 
 function useQueryCode() {
   return useMemo(() => {
+    if (typeof window === "undefined") return "";
     const params = new URLSearchParams(window.location.search);
     return (params.get("code") || "").toUpperCase().slice(0, 4);
   }, []);
@@ -39,7 +43,6 @@ function useQueryCode() {
 
 export default function App() {
   const queryCode = useQueryCode();
-  const [socket, setSocket] = useState(null);
   const [screen, setScreen] = useState("landing");
   const [joinMode, setJoinMode] = useState(Boolean(queryCode));
   const [code, setCode] = useState(queryCode);
@@ -54,35 +57,54 @@ export default function App() {
   const lastEvent = useRef(null);
   const sessionRef = useRef(loadSession());
 
+  async function act(op, extra = {}) {
+    const session = sessionRef.current;
+    try {
+      const data = await postGame({ ...session, op, ...extra });
+      if (data.state) setState(data.state);
+      setError("");
+      return data;
+    } catch (err) {
+      setError(err.message);
+      throw err;
+    }
+  }
+
   useEffect(() => {
-    const s = io({ transports: ["websocket", "polling"] });
-    setSocket(s);
-    s.on("state", (next) => setState(next));
-    s.on("error_message", (payload) => setError(payload.message || "Error"));
-    s.on("hosted", ({ code: room, hostToken }) => {
-      const session = { kind: "host", code: room, hostToken };
-      sessionRef.current = session;
-      saveSession(session);
-      setScreen("host");
-      setError("");
-      sfx.join();
-    });
-    s.on("joined", (payload) => {
-      const session = { kind: "student", ...payload };
-      sessionRef.current = session;
-      saveSession(session);
-      setScreen("student");
-      setError("");
-      sfx.join();
-    });
-    s.on("connect", () => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const op = session.kind === "host" ? "host:rejoin" : "student:rejoin";
+    postGame({ op, ...session })
+      .then((data) => {
+        if (data.state) setState(data.state);
+        setScreen(session.kind === "host" ? "host" : "student");
+      })
+      .catch(() => {
+        clearSession();
+        sessionRef.current = null;
+      });
+  }, []);
+
+  useEffect(() => {
+    if (screen !== "host" && screen !== "student") return undefined;
+    let cancelled = false;
+    const poll = async () => {
       const session = sessionRef.current;
       if (!session) return;
-      if (session.kind === "host") s.emit("host:rejoin", session);
-      if (session.kind === "student") s.emit("student:rejoin", session);
-    });
-    return () => s.close();
-  }, []);
+      try {
+        const next = await fetchState(session);
+        if (!cancelled) setState(next);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      }
+    };
+    poll();
+    const id = setInterval(poll, 500);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [screen]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250);
@@ -115,17 +137,37 @@ export default function App() {
       .catch(() => setQr(""));
   }, [joinUrl]);
 
-  function hostGame() {
+  async function hostGame() {
     sfx.click();
     setError("");
-    socket?.emit("host:create");
+    try {
+      const data = await postGame({ op: "host:create" });
+      const session = { kind: "host", code: data.hosted.code, hostToken: data.hosted.hostToken };
+      sessionRef.current = session;
+      saveSession(session);
+      setState(data.state);
+      setScreen("host");
+      sfx.join();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
-  function joinGame(e) {
+  async function joinGame(e) {
     e.preventDefault();
     sfx.click();
     setError("");
-    socket?.emit("student:join", { code, name, role });
+    try {
+      const data = await postGame({ op: "student:join", code, name, role });
+      const session = { kind: "student", ...data.joined };
+      sessionRef.current = session;
+      saveSession(session);
+      setState(data.state);
+      setScreen("student");
+      sfx.join();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   function leave() {
@@ -146,7 +188,7 @@ export default function App() {
     return (
       <HostView
         state={state}
-        socket={socket}
+        act={act}
         qr={qr}
         joinUrl={joinUrl}
         muted={muted}
@@ -161,7 +203,7 @@ export default function App() {
   }
 
   if (screen === "student" && state) {
-    return <StudentView state={state} socket={socket} now={now} error={error} leave={leave} />;
+    return <StudentView state={state} act={act} now={now} error={error} leave={leave} />;
   }
 
   return (
@@ -228,7 +270,7 @@ export default function App() {
 
 function HostView({
   state,
-  socket,
+  act,
   qr,
   joinUrl,
   muted,
@@ -322,27 +364,27 @@ function HostView({
 
       <footer className="controls">
         {state.phase === "lobby" || state.phase === "ended" ? (
-          <button className="btn brass" onClick={() => socket.emit(state.phase === "ended" ? "host:playAgain" : "host:start")}>
+          <button className="btn brass" onClick={() => act(state.phase === "ended" ? "host:playAgain" : "host:start")}>
             {state.phase === "ended" ? "Play Again" : "Start Game"}
           </button>
         ) : null}
         {state.phase === "question" ? (
-          <button className="btn brass" onClick={() => socket.emit("host:resolve")}>
+          <button className="btn brass" onClick={() => act("host:resolve")}>
             Show / Resolve Round
           </button>
         ) : null}
         {state.phase === "reveal" ? (
-          <button className="btn brass" onClick={() => socket.emit("host:next")}>
+          <button className="btn brass" onClick={() => act("host:next")}>
             Next Question
           </button>
         ) : null}
-        <button className="btn crimson" onClick={() => socket.emit("host:special")} disabled={state.phase === "lobby"}>
+        <button className="btn crimson" onClick={() => act("host:special")} disabled={state.phase === "lobby"}>
           Boss Special Attack
         </button>
-        <button className="btn" onClick={() => socket.emit("host:rally")} disabled={state.phase === "lobby"}>
+        <button className="btn" onClick={() => act("host:rally")} disabled={state.phase === "lobby"}>
           Rally / Heal Class
         </button>
-        <button className="btn" onClick={() => socket.emit("host:bots", { count: 5 })} disabled={state.phase !== "lobby"}>
+        <button className="btn" onClick={() => act("host:bots", { count: 5 })} disabled={state.phase !== "lobby"}>
           Add Demo Bots
         </button>
         <button className="btn ghost" onClick={() => setManageOpen(true)}>
@@ -352,7 +394,7 @@ function HostView({
           <input
             type="checkbox"
             checked={state.timerEnabled}
-            onChange={(e) => socket.emit("host:timer", { enabled: e.target.checked, seconds: state.timerSeconds })}
+            onChange={(e) => act("host:timer", { enabled: e.target.checked, seconds: state.timerSeconds })}
           />
           Round timer
         </label>
@@ -361,12 +403,12 @@ function HostView({
         </button>
       </footer>
 
-      {manageOpen ? <QuestionDrawer state={state} socket={socket} onClose={() => setManageOpen(false)} /> : null}
+      {manageOpen ? <QuestionDrawer state={state} act={act} onClose={() => setManageOpen(false)} /> : null}
     </div>
   );
 }
 
-function StudentView({ state, socket, now, error, leave }) {
+function StudentView({ state, act, now, error, leave }) {
   const you = state.you;
   const remaining = state.roundEndsAt ? Math.max(0, Math.ceil((state.roundEndsAt - now) / 1000)) : null;
   const [healTarget, setHealTarget] = useState("");
@@ -396,7 +438,7 @@ function StudentView({ state, socket, now, error, leave }) {
 
       {state.phase === "lobby" ? <p className="prompt-line">Waiting for the teacher to start…</p> : null}
 
-      {state.question && state.phase !== "ended" ? (
+      {state.question && (state.phase === "question" || state.phase === "reveal") ? (
         <section>
           <p className="topic">{state.question.topic}</p>
           <h2>{state.question.prompt}</h2>
@@ -404,9 +446,9 @@ function StudentView({ state, socket, now, error, leave }) {
             {state.question.choices.map((choice, i) => (
               <button
                 key={choice}
-                className={`answer ${state.question.answer === i ? "correct" : ""}`}
+                className={`answer ${state.question.answer === i ? "correct" : ""} ${you.choice === i ? "picked" : ""}`}
                 disabled={state.phase !== "question" || you.answered}
-                onClick={() => socket.emit("student:answer", { choice: i })}
+                onClick={() => act("student:answer", { choice: i })}
               >
                 <b>{String.fromCharCode(65 + i)}</b>
                 <span>{choice}</span>
@@ -445,7 +487,7 @@ function StudentView({ state, socket, now, error, leave }) {
           <button
             className="btn brass"
             disabled={!healTarget}
-            onClick={() => socket.emit("student:heal", { targetId: healTarget })}
+            onClick={() => act("student:heal", { targetId: healTarget })}
           >
             Heal / Revive
           </button>
@@ -482,7 +524,7 @@ function Summary({ summary }) {
   );
 }
 
-function QuestionDrawer({ state, socket, onClose }) {
+function QuestionDrawer({ state, act, onClose }) {
   const [draft, setDraft] = useState(() =>
     (state.questions || []).map((q) => ({
       ...q,
@@ -495,7 +537,7 @@ function QuestionDrawer({ state, socket, onClose }) {
   }
 
   function save() {
-    socket.emit("host:questions", { questions: draft });
+    act("host:questions", { questions: draft });
     onClose();
   }
 
