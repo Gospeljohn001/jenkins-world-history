@@ -136,7 +136,7 @@ export function createGame({ code, hostToken }) {
     answers: {},
     healsThisRound: {},
     boss: {
-      name: "The Iron Leviathan",
+      name: "The Mad Teacher",
       era: "1700–1900",
       hp: 400,
       maxHp: 400,

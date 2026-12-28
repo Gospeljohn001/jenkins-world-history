@@ -1,8 +1,8 @@
-# The Iron Leviathan
+# The Mad Teacher
 
 A live, real-time classroom co-op game for **AP Modern World History — Unit 6: Consequences of Industrialization (1700–1900)**.
 
-The teacher hosts on a projector. Students join from phones or laptops with a 4-letter room code. The class answers AP-style questions together to damage **The Iron Leviathan** while keeping the party standing.
+The teacher hosts on a projector. Students join from phones or laptops with a 4-letter room code. The class answers AP-style questions together to damage **The Mad Teacher** of Industrialization while keeping the party standing.
 
 ## Play locally
 

@@ -5,7 +5,7 @@ import QRCode from "qrcode";
 import Boss from "./Boss.jsx";
 import HpBar from "./HpBar.jsx";
 import { fetchState, postGame } from "./api.js";
-import { isMuted, setMuted, sfx } from "./audio.js";
+import { installAudioUnlock, isMuted, setMuted, sfx, unlockAudio } from "./audio.js";
 
 const ROLES = [
   { id: "historian", label: "Historian", perk: "Bonus damage on correct answers" },
@@ -50,12 +50,16 @@ export default function App() {
   const [role, setRole] = useState("historian");
   const [state, setState] = useState(null);
   const [error, setError] = useState("");
-  const [muted, setMutedState] = useState(false);
+  const [muted, setMutedState] = useState(() => isMuted());
   const [manageOpen, setManageOpen] = useState(false);
   const [qr, setQr] = useState("");
   const [now, setNow] = useState(Date.now());
   const lastEvent = useRef(null);
+  const lastPlayerCount = useRef(0);
+  const lastTickSecond = useRef(null);
   const sessionRef = useRef(loadSession());
+
+  useEffect(() => installAudioUnlock(), []);
 
   async function act(op, extra = {}) {
     const session = sessionRef.current;
@@ -115,10 +119,12 @@ export default function App() {
     if (!state?.lastEvent || state.lastEvent.at === lastEvent.current) return;
     lastEvent.current = state.lastEvent.at;
     const type = state.lastEvent.type;
-    if (type === "start") sfx.start();
+    if (type === "start" || type === "question") sfx.start();
     if (type === "reveal") {
-      if ((state.roundSummary?.damage || 0) > 0) sfx.hit();
-      else sfx.hurt();
+      if ((state.roundSummary?.damage || 0) > 0) {
+        sfx.hit();
+        if ((state.roundSummary?.hits || []).length >= 2 || (state.roundSummary?.damage || 0) >= 24) sfx.combo();
+      } else sfx.hurt();
     }
     if (type === "special") sfx.special();
     if (type === "rally" || type === "heal") sfx.heal();
@@ -127,6 +133,24 @@ export default function App() {
       else sfx.defeat();
     }
   }, [state]);
+
+  useEffect(() => {
+    if (!state) return;
+    if (state.playerCount > lastPlayerCount.current && lastPlayerCount.current > 0) sfx.join();
+    lastPlayerCount.current = state.playerCount;
+  }, [state]);
+
+  useEffect(() => {
+    if (!state?.roundEndsAt || state.phase !== "question") {
+      lastTickSecond.current = null;
+      return;
+    }
+    const remaining = Math.max(0, Math.ceil((state.roundEndsAt - now) / 1000));
+    if (remaining > 0 && remaining <= 5 && lastTickSecond.current !== remaining) {
+      lastTickSecond.current = remaining;
+      sfx.tick();
+    }
+  }, [now, state]);
 
   const joinUrl = state?.code ? `${window.location.origin}/?code=${state.code}` : "";
 
@@ -138,6 +162,7 @@ export default function App() {
   }, [joinUrl]);
 
   async function hostGame() {
+    await unlockAudio();
     sfx.click();
     setError("");
     try {
@@ -155,6 +180,7 @@ export default function App() {
 
   async function joinGame(e) {
     e.preventDefault();
+    await unlockAudio();
     sfx.click();
     setError("");
     try {
@@ -178,10 +204,12 @@ export default function App() {
     window.history.replaceState({}, "", "/");
   }
 
-  function toggleMute() {
+  async function toggleMute() {
+    await unlockAudio();
     const next = !isMuted();
     setMuted(next);
     setMutedState(next);
+    if (!next) sfx.test();
   }
 
   if (screen === "host" && state) {
@@ -203,16 +231,27 @@ export default function App() {
   }
 
   if (screen === "student" && state) {
-    return <StudentView state={state} act={act} now={now} error={error} leave={leave} />;
+    return (
+      <StudentView
+        state={state}
+        act={act}
+        now={now}
+        error={error}
+        leave={leave}
+        muted={muted}
+        toggleMute={toggleMute}
+      />
+    );
   }
 
   return (
     <main className="landing">
       <div className="rivets" />
       <p className="eyebrow">AP Modern World History · Unit 6 · 1700–1900</p>
-      <h1>The Iron Leviathan</h1>
+      <img className="landing-boss" src="/mad-teacher-boss.jpg" alt="The Mad Teacher, boss of Industrialization" />
+      <h1>The Mad Teacher</h1>
       <p className="lede">
-        Class vs. Boss co-op. Answer together, keep the party standing, and bring down the machine of industrial empire.
+        Class vs. Boss co-op. Answer together, keep the party standing, and survive the Mad Teacher of Industrialization, 1700–1900.
       </p>
       {error ? <div className="banner error">{error}</div> : null}
       {!joinMode ? (
@@ -284,7 +323,7 @@ function HostView({
   const remaining = state.roundEndsAt ? Math.max(0, Math.ceil((state.roundEndsAt - now) / 1000)) : null;
   const eventType = state.lastEvent?.type;
   return (
-    <div className="host">
+    <div className={`host ${eventType === "reveal" ? "shake-hit" : ""} ${eventType === "special" ? "shake-hit" : ""}`}>
       <header className="host-top">
         <div>
           <p className="eyebrow">Projector view · Room</p>
@@ -300,7 +339,7 @@ function HostView({
           </div>
           {remaining !== null && state.phase === "question" ? <div className="timer">{remaining}s</div> : null}
           <button className="btn ghost" onClick={toggleMute}>
-            {muted ? "Unmute SFX" : "Mute SFX"}
+            {muted ? "Sound OFF" : "Sound ON"}
           </button>
         </div>
       </header>
@@ -313,6 +352,7 @@ function HostView({
             {state.boss.name} <span>({state.boss.era})</span>
           </h2>
           <p className="phase-tag">Phase {state.boss.phase}</p>
+          <p className="boss-flavor">Mad Teacher of Industrialization · 1700–1900</p>
           <HpBar big value={state.boss.hp} max={state.boss.maxHp} label="Boss HP" flash={eventType === "reveal" ? "flash-hit" : ""} />
           {state.roundSummary ? <div className="dmg-float">-{state.roundSummary.damage}</div> : null}
         </div>
@@ -408,7 +448,7 @@ function HostView({
   );
 }
 
-function StudentView({ state, act, now, error, leave }) {
+function StudentView({ state, act, now, error, leave, muted, toggleMute }) {
   const you = state.you;
   const remaining = state.roundEndsAt ? Math.max(0, Math.ceil((state.roundEndsAt - now) / 1000)) : null;
   const [healTarget, setHealTarget] = useState("");
@@ -417,19 +457,25 @@ function StudentView({ state, act, now, error, leave }) {
   return (
     <main className={`student ${you.downed ? "is-downed" : ""}`}>
       <header className="student-top">
+        <Boss boss={state.boss} eventType={state.lastEvent?.type} compact />
         <div>
           <p className="eyebrow">
             {you.name} · {you.roleLabel}
           </p>
           <strong>Room {state.code}</strong>
         </div>
-        <button className="btn ghost" onClick={leave}>
-          Leave
-        </button>
+        <div className="student-actions">
+          <button className="btn ghost" onClick={toggleMute}>
+            {muted ? "Sound OFF" : "Sound ON"}
+          </button>
+          <button className="btn ghost" onClick={leave}>
+            Leave
+          </button>
+        </div>
       </header>
       {error ? <div className="banner error">{error}</div> : null}
       <HpBar value={you.hp} max={you.maxHp} label={you.downed ? "Downed — answer correctly to revive" : "Your HP"} />
-      <HpBar big value={state.boss.hp} max={state.boss.maxHp} label="Iron Leviathan" />
+      <HpBar big value={state.boss.hp} max={state.boss.maxHp} label="The Mad Teacher" />
       <div className="stats-row">
         <span>Damage {you.damageDealt}</span>
         <span>Streak {you.streak}</span>
@@ -448,7 +494,10 @@ function StudentView({ state, act, now, error, leave }) {
                 key={choice}
                 className={`answer ${state.question.answer === i ? "correct" : ""} ${you.choice === i ? "picked" : ""}`}
                 disabled={state.phase !== "question" || you.answered}
-                onClick={() => act("student:answer", { choice: i })}
+                onClick={() => {
+                  sfx.click();
+                  act("student:answer", { choice: i });
+                }}
               >
                 <b>{String.fromCharCode(65 + i)}</b>
                 <span>{choice}</span>
@@ -464,7 +513,7 @@ function StudentView({ state, act, now, error, leave }) {
         <div className={`banner ${you.lastResult.correct ? "ok" : "bad"}`}>
           {you.lastResult.correct
             ? `Hit! You dealt ${you.lastResult.damage} damage.`
-            : `The Leviathan hit you for ${you.lastResult.taken}.`}
+            : `The Mad Teacher hit you for ${you.lastResult.taken}.`}
           {state.question?.explanation ? <p>{state.question.explanation}</p> : null}
         </div>
       ) : null}

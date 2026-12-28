@@ -60,18 +60,27 @@ input, select, textarea {
 .host-meta { font-size: 1.2rem; }
 .host .btn { font-size: 1.12rem; padding: 12px 16px; }
 
+.landing-boss { width: min(280px, 70vw); border-radius: 18px; border: 2px solid var(--brass); box-shadow: var(--shadow); margin-top: 12px; }
 .arena { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 14px 18px; margin: 12px 0; box-shadow: var(--shadow); position: relative; }
 .arena h2 { font-size: clamp(1.6rem, 2.4vw, 2.3rem); margin: 0 0 6px; }
 .arena h2 span { color: var(--muted); font-size: 0.7em; }
 .phase-tag { color: var(--brass); text-transform: uppercase; font-size: 1.15rem; }
-.boss-svg { width: 100%; height: auto; max-height: 210px; }
-.mood-hit .boss-body { animation: shake 0.45s; }
-.mood-attack .boss-body { animation: lunge 0.5s; }
-.eye { animation: pulse 1.6s infinite; }
-.smoke { animation: rise 2.4s infinite; }
-.smoke.delay { animation-delay: 0.8s; }
-.phase-2 .eye { filter: hue-rotate(-20deg) saturate(1.4); }
-.phase-3 .boss-body { filter: saturate(1.3) brightness(1.1); }
+.boss-flavor { color: var(--muted); margin: 0 0 8px; }
+.boss-stage { position: relative; overflow: hidden; border-radius: 16px; border: 2px solid #6b5428; background: #0b0d12; min-height: 220px; }
+.boss-portrait { display: block; width: 100%; height: 100%; max-height: 280px; object-fit: cover; object-position: center 18%; }
+.boss-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+.boss-stage.compact { width: 64px; height: 64px; min-height: 64px; border-radius: 12px; flex: 0 0 64px; }
+.boss-stage.compact .boss-portrait { max-height: 64px; }
+.mood-hit { animation: shake 0.45s; }
+.mood-hit .boss-flash { animation: hitFlash 0.45s; background: rgba(255, 80, 60, 0.45); }
+.mood-attack { animation: lunge 0.5s; }
+.mood-attack .boss-portrait { filter: saturate(1.4) contrast(1.1); }
+.mood-attack .boss-flash { animation: crimsonPulse 0.55s; background: rgba(194, 59, 46, 0.4); }
+.phase-2 { box-shadow: 0 0 18px rgba(224, 176, 58, 0.45); }
+.phase-3 { box-shadow: 0 0 26px rgba(194, 59, 46, 0.7); }
+.phase-3 .boss-portrait { filter: saturate(1.25) brightness(1.08); }
+.host.shake-hit { animation: shake 0.4s; }
+.student-actions { display: flex; gap: 8px; }
 
 .hp { margin: 8px 0; }
 .hp-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 1.05rem; }
@@ -124,6 +133,8 @@ input, select, textarea {
 
 @keyframes shake { 0%,100% { transform: translateX(0);} 25% { transform: translateX(-8px);} 75% { transform: translateX(8px);} }
 @keyframes lunge { 0%,100% { transform: translateY(0);} 50% { transform: translateY(10px) scale(1.03);} }
+@keyframes hitFlash { 0% { opacity: 0.85; } 100% { opacity: 0; } }
+@keyframes crimsonPulse { 0%,100% { opacity: 0.15; } 50% { opacity: 0.7; } }
 @keyframes pulse { 50% { opacity: 0.7; } }
 @keyframes rise { from { transform: translateY(8px); opacity: 0.2;} to { transform: translateY(-16px); opacity: 0;} }
 @keyframes flashRed { 50% { box-shadow: 0 0 16px var(--crimson);} }

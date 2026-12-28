@@ -1,7 +1,7 @@
 import "../src/styles.css";
 
 export const metadata = {
-  title: "The Iron Leviathan — AP World Unit 6",
+  title: "The Mad Teacher — AP World Unit 6",
 };
 
 export default function RootLayout({ children }) {
@@ -9,7 +9,7 @@ export default function RootLayout({ children }) {
     <html lang="en">
       <head>
         <meta name="theme-color" content="#12151c" />
-        <meta property="og:title" content="Iron Leviathan" />
+        <meta property="og:title" content="Mad Teacher" />
         <meta property="og:image" content="/og.jpg" />
         <meta property="og:image:type" content="image/jpeg" />
         <meta property="og:image:width" content="1200" />
