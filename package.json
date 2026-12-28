@@ -1,0 +1,29 @@
+{
+  "name": "iron-leviathan",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "AP Modern World History Unit 6 classroom co-op boss battle",
+  "scripts": {
+    "dev": "node server/index.js",
+    "build": "vite build",
+    "start": "NODE_ENV=production node server/index.js",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e-multiplayer.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "socket.io-client": "^4.8.4",
+    "vite": "^8.4.6"
+  }
+}
